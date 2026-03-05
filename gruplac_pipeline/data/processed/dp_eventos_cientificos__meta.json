@@ -1,0 +1,29 @@
+{
+  "dataset": "dp_eventos_cientificos",
+  "source": "GrupLAC/ScienTI HTML local",
+  "html_dir": "data\\raw\\grupos_detalle",
+  "out_csv": "data\\processed\\dp_eventos_cientificos.csv",
+  "generated_at": "2026-02-25T14:11:27",
+  "stats": {
+    "groups_seen": 16,
+    "tables_found": 16,
+    "items_extracted": 6103,
+    "rows_written": 6103,
+    "warnings": 0,
+    "errors": 0
+  },
+  "schema": [
+    "sesion",
+    "subcategoria",
+    "nombre de grupo",
+    "titulo",
+    "año",
+    "idioma",
+    "ciudad",
+    "disponibilidad",
+    "institucion",
+    "numero contrato",
+    "ambito"
+  ],
+  "status": "OK"
+}
