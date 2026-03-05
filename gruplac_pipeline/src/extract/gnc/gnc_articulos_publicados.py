@@ -108,13 +108,14 @@ def find_table_html(full_html: str, header_text: str) -> Optional[str]:
 
 def extract_item_tds(table_html: str) -> List[str]:
     """
-    Extrae el HTML interno del TD de contenido (celdas0/celdas1 o celdas_0/celdas_1).
-    En GrupLAC aparece con y sin guion bajo, y con comillas simples/dobles o incluso sin comillas.
+    Extrae el HTML interno del TD de contenido (celdas0/celdas1).
+    Los TDs de alineación (celdas_0/celdas_1, con guion bajo) se omiten
+    intencionalmente: solo contienen imagen/icono, no datos.
     """
-    # Match:
-    #   class="celdas1" | class="celdas_1" | class='celdas_0' | class=celdas0
+    # Solo "celdas1" y "celdas0" (sin guion bajo) son los TDs de datos.
+    # "celdas_1" y "celdas_0" (con guion bajo) son los TDs de alineación.
     td_re = re.compile(
-        r"<td[^>]*\bclass\s*=\s*([\"']?)celdas_?[01]\1[^>]*>\s*(.*?)\s*</td>\s*</tr>",
+        r"<td[^>]*\bclass\s*=\s*([\"']?)celdas[01]\1[^>]*>\s*(.*?)\s*</td>\s*</tr>",
         flags=re.IGNORECASE | re.DOTALL,
     )
     return [m.group(2) for m in td_re.finditer(table_html)]
@@ -158,9 +159,12 @@ def parse_biblio_line(raw_text: str) -> dict:
     m_issn = re.search(r"ISSN\s*:\s*([0-9Xx\-]+)", t)
     issn = norm_spaces(m_issn.group(1)) if m_issn else ""
 
-    # año (primer 4 dígitos razonable)
-    m_anio = re.search(r"\b(19|20)\d{2}\b", t)
-    anio = m_anio.group(0) if m_anio else ""
+    # año: buscar DESPUÉS del ISSN para no capturar el año del ISSN mismo
+    # Ej: "ISSN: 1988-0847, 2024 vol:..." → captura 2024, no 1988
+    m_anio = re.search(r"ISSN\s*:\s*[^\s,]+[,\s]+((?:19|20)\d{2})\b", t, re.IGNORECASE)
+    if not m_anio:
+        m_anio = re.search(r"\b((?:19|20)\d{2})\b", t)
+    anio = m_anio.group(1) if m_anio else ""
 
     # volumen / fasc
     m_vol = re.search(r"\bvol\s*:\s*([^\s,]+)", t, flags=re.IGNORECASE)
@@ -222,13 +226,22 @@ def parse_item(item_html: str) -> dict:
             m_title2 = re.search(r"</strong>\s*(.*?)\s*<br", raw, flags=re.IGNORECASE | re.DOTALL)
             titulo = norm_spaces(clean_html_to_text(m_title2.group(1))) if m_title2 else ""
 
-    # línea bibliográfica: la que contiene ISSN o vol: o págs
-    text_lines = [ln.strip() for ln in clean_html_to_text(raw).split("\n") if ln.strip()]
+    # Dividir por <br> para obtener segmentos lógicos preservando la separación
+    # entre la línea del título y la línea bibliográfica.
+    # (clean_html_to_text colapsa \n → no sirve para split aquí)
+    br_segments = re.split(r"<br\s*/?>", raw, flags=re.IGNORECASE)
+    text_segs = []
+    for seg in br_segments:
+        t_seg = norm_spaces(re.sub(r"<[^>]+>", " ", unescape(seg)))
+        if t_seg:
+            text_segs.append(t_seg)
+
+    # línea bibliográfica: segmento con ISSN o vol: o págs
     biblio_candidate = ""
-    for ln in text_lines:
-        ln_low = strip_accents(ln).lower()
-        if "issn" in ln_low or "vol:" in ln_low or "pags" in ln_low or "págs" in ln_low:
-            biblio_candidate = ln
+    for seg in text_segs:
+        seg_low = strip_accents(seg).lower()
+        if "issn" in seg_low or "vol:" in seg_low or "pags" in seg_low:
+            biblio_candidate = seg
             break
 
     biblio = parse_biblio_line(biblio_candidate) if biblio_candidate else {
@@ -236,9 +249,10 @@ def parse_item(item_html: str) -> dict:
         "fasciculo": "", "pag_inicio": "", "pag_fin": "", "doi": ""
     }
 
-    # DOI alternativo (cuando está fuera de la línea y se imprime con <strong>DOI:</strong> . )
+    # DOI alternativo: <strong>DOI:</strong>10.xxx
+    # Solo captura si hay contenido real (no solo espacios) inmediatamente después del tag.
     m_doi2 = re.search(
-        r"<strong>\s*DOI\s*:\s*</strong>\s*([^<\n\r]+)",
+        r"<strong>\s*DOI\s*:\s*</strong>\s*([^\s<][^<\n\r]*)",
         raw,
         flags=re.IGNORECASE,
     )
@@ -297,8 +311,7 @@ def build_csv(html_dir: Path = HTML_DIR, out_csv: Path = OUT_CSV) -> Path:
 
     html_files = sorted(html_dir.glob("*.html"))
     for fp in html_files:
-        # En tu repo has usado latin-1 en varios extractores (ScienTI/GrupLAC suele venir así)
-        full_html = fp.read_text(encoding="latin-1", errors="ignore")
+        full_html = fp.read_text(encoding="utf-8", errors="ignore")
 
         table_html = find_table_html(full_html, TABLA_OBJETIVO)
         if not table_html:
